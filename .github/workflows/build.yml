@@ -1,0 +1,62 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Godot 4.3.0
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.3.0
+          use-dotnet: false
+          include-templates: true
+
+      - name: Setup Java JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Import Project Assets
+        run: |
+          mkdir -p build
+          timeout 45s godot --headless --import || true
+
+      - name: Package and Sign APK
+        run: |
+          TEMPLATE_APK=$(find ~/.local/share/godot/export_templates/ -name "android_release.apk" | head -n 1)
+          echo "Found template: $TEMPLATE_APK"
+          cp "$TEMPLATE_APK" build/unsigned.apk
+
+          mkdir -p build/apk_extract/assets
+          cp -r .godot build/apk_extract/assets/
+          cp project.godot build/apk_extract/assets/
+          cp icon.svg build/apk_extract/assets/ || true
+          cp -r scripts build/apk_extract/assets/ || true
+          cp -r scenes build/apk_extract/assets/ || true
+
+          cd build/apk_extract
+          zip -0 -r ../unsigned.apk assets/
+          cd ../..
+
+          BUILD_TOOLS=$(find /usr/local/lib/android/sdk/build-tools/ -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
+          echo "Using build-tools: $BUILD_TOOLS"
+
+          keytool -genkey -v -keystore build/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+          "$BUILD_TOOLS/zipalign" -p -f -v 4 build/unsigned.apk build/aligned.apk
+          "$BUILD_TOOLS/apksigner" sign --ks build/debug.keystore --ks-pass pass:android --key-pass pass:android --out build/PitbikeHillClimb.apk build/aligned.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PitbikeHillClimb-APK
+          path: build/PitbikeHillClimb.apk
